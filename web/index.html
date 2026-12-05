@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#161e2f">
+  <meta name="description" content="Cuepoint is a personal real-time interview assistant.">
+  <title>Cuepoint — Interview assistant</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="logo" viewBox="0 0 24 24"><path d="M3 10v4m4-7v10m5-14v18m5-14v10m4-7v4"/></symbol>
+    <symbol id="live-icon" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/></symbol>
+    <symbol id="prep-icon" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h4"/></symbol>
+    <symbol id="settings-icon" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/></symbol>
+    <symbol id="shield-icon" viewBox="0 0 24 24"><path d="M12 22s7-4 7-11V5l-7-3-7 3v6c0 7 7 11 7 11Z"/><path d="m9 11 2 2 4-4"/></symbol>
+    <symbol id="expand-icon" viewBox="0 0 24 24"><path d="M13 5h6v6M19 5l-6 6M11 19H5v-6m0 6 6-6"/></symbol>
+    <symbol id="spark-icon" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
+    <symbol id="play-icon" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7Z"/></symbol>
+    <symbol id="stop-icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="arrow-icon" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/></symbol>
+    <symbol id="chevron-icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  </svg>
+  <aside class="sidebar">
+    <a class="brand" href="#live" aria-label="Cuepoint home"><span class="brand-mark"><svg><use href="#logo"/></svg></span><span>Cuepoint</span></a>
+    <nav aria-label="Workspace">
+      <a class="nav-link" href="#live" data-page="live"><svg><use href="#live-icon"/></svg>Live interview</a>
+      <a class="nav-link" href="#prep" data-page="prep"><svg><use href="#prep-icon"/></svg>Interview prep</a>
+      <a class="nav-link" href="#settings" data-page="settings"><svg><use href="#settings-icon"/></svg>Settings</a>
+    </nav>
+    <div class="privacy-note"><svg><use href="#shield-icon"/></svg><div><strong id="privacy-badge">Private workspace</strong><p id="privacy-status">Sessions stay in memory.</p></div></div>
+  </aside>
+  <main>
+    <section id="live" class="page">
+      <header class="page-head">
+        <div><h1>Live interview</h1><p>Follow the conversation and find the words to answer.</p></div>
+        <button class="button subtle" id="focus" type="button" aria-pressed="false"><svg><use href="#expand-icon"/></svg><span>Focus view</span></button>
+      </header>
+      <div class="toolbar">
+        <div class="input-status">
+          <div class="audio-mark"><svg><use href="#logo"/></svg></div>
+          <div><strong id="session-state">Ready to start</strong><span id="engine-state">Checking transcription…</span></div>
+        </div>
+        <div class="toolbar-controls">
+          <label class="select-wrap source-select"><span class="sr-only">Audio source</span>
+            <select id="source"><option value="tab">Meeting audio</option><option value="mic">Microphone</option><option value="both">Meeting audio + mic</option></select>
+            <svg><use href="#chevron-icon"/></svg>
+          </label>
+          <button class="button primary" id="capture" type="button"><svg><use href="#live-icon"/></svg><span>Start listening</span></button>
+        </div>
+      </div>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <div class="workspace-grid">
+        <section class="panel transcript-panel" aria-labelledby="transcript-title">
+          <header class="panel-head">
+            <div class="panel-heading"><span class="panel-icon"><svg><use href="#live-icon"/></svg></span><div><h2 id="transcript-title">Transcript</h2><p id="transcript-status">Waiting for audio</p></div></div>
+            <button class="text-button" id="clear" type="button">Clear</button>
+          </header>
+          <div id="turns" class="turns" role="log" aria-label="Interview transcript"></div>
+          <form id="manual" class="manual">
+            <label class="sr-only" for="question">Enter a question</label>
+            <textarea id="question" maxlength="2200" rows="1" placeholder="Type an interview question…" required></textarea>
+            <button class="send" type="submit" title="Get an answer" aria-label="Get an answer"><svg><use href="#arrow-icon"/></svg></button>
+          </form>
+        </section>
+        <section class="panel answer-panel" aria-labelledby="answer-title">
+          <header class="panel-head">
+            <div class="panel-heading"><span class="panel-icon accent"><svg><use href="#spark-icon"/></svg></span><div><h2 id="answer-title">Suggested answer</h2><p id="answer-source">Speak in your own words</p></div></div>
+            <label class="select-wrap profile-select"><span class="sr-only">Answer model</span>
+              <select id="profile"><option value="astra">Astra · High</option><option value="quick">Sol · Quick</option></select><svg><use href="#chevron-icon"/></svg>
+            </label>
+          </header>
+          <div class="answer-content" id="answer-content">
+            <div id="answer-empty" class="empty"><span class="empty-icon"><svg><use href="#spark-icon"/></svg></span><strong>Your answer will appear here</strong><p>Start listening, select a transcript entry, or type a question.</p></div>
+            <div id="answer-result" hidden>
+              <h3 id="answer-question"></h3>
+              <div id="answer-words" class="answer-words" tabindex="0"></div>
+              <div id="answer-cues" class="answer-cues" hidden><h4>Talking points</h4><ul id="cue-list"></ul></div>
+              <p id="answer-error" class="answer-error" role="status" hidden></p>
+            </div>
+          </div>
+          <footer class="answer-footer">
+            <span class="timing" id="timing" role="status"><span class="dot"></span>Ready</span>
+            <button class="text-button icon-text" id="copy" type="button" disabled><svg><use href="#copy-icon"/></svg>Copy</button>
+          </footer>
+        </section>
+      </div>
+      <div class="under-grid">
+        <div class="practice-actions">
+          <button type="button" class="text-button icon-text" id="practice"><svg><use href="#play-icon"/></svg>Load practice example</button>
+          <button type="button" class="text-button icon-text" id="practice-chalo"><svg><use href="#play-icon"/></svg>Practice Chalo questions</button>
+        </div>
+        <label class="switch-label"><input type="checkbox" id="auto-answer" checked><span class="switch"></span>Auto-answer questions</label>
+      </div>
+    </section>
+
+    <section id="prep" class="page" hidden>
+      <header class="page-head"><div><h1>Interview prep</h1><p>Add your real experience so answers can draw on it.</p></div></header>
+      <form class="panel settings-panel" id="prep-form">
+        <div class="field-row">
+          <label>Role<input id="role" maxlength="200" placeholder="e.g. Backend engineer"></label>
+          <label>Company<input id="company" maxlength="200" placeholder="Company name"></label>
+        </div>
+        <label>Job description<textarea id="job" maxlength="4500" rows="4" placeholder="Paste the responsibilities and qualifications"></textarea></label>
+        <label>Résumé<textarea id="resume" maxlength="6500" rows="5" placeholder="Paste the relevant parts of your résumé"></textarea></label>
+        <label>Stories and results<textarea id="stories" maxlength="5000" rows="5" placeholder="Add specific examples, your contribution, and the actual outcome"></textarea></label>
+        <label>Answer language<select id="language"><option value="auto">Match the interview question</option><option>English</option><option>Korean</option><option>Hindi</option><option>Spanish</option><option>French</option><option>German</option><option>Japanese</option><option>Mandarin</option></select></label>
+        <div class="settings-actions">
+          <label class="checkbox"><input id="remember" type="checkbox">Keep prep on this device</label>
+          <div class="prep-buttons">
+            <label class="button subtle import-label">Import prep<input id="prep-import" class="sr-only" type="file" accept=".json,.txt,application/json,text/plain"></label>
+            <button class="button subtle" id="warm-context" type="button">Warm context</button>
+            <button class="button primary" type="submit">Save prep</button>
+          </div>
+        </div>
+        <p id="prep-notice" class="help" role="status"></p>
+      </form>
+    </section>
+
+    <section id="settings" class="page" hidden>
+      <header class="page-head"><div><h1>Settings</h1><p>Choose how Cuepoint listens and answers.</p></div></header>
+      <div class="panel settings-panel">
+        <section class="setting"><h2>Answer provider</h2><p>Models receive the question, recent transcript, and any preparation you add.</p>
+          <label for="provider" class="sr-only">Answer provider</label><select id="provider"><option value="auto">Automatic</option></select>
+          <div class="settings-actions"><button class="button subtle" id="prepare" type="button">Check connection</button><span id="connection-status" class="help" role="status"></span></div>
+        </section>
+        <section class="setting"><h2>Transcription</h2><p id="transcription-info">Checking speech worker…</p>
+          <button class="button subtle" id="check-worker" type="button">Check speech worker</button>
+        </section>
+        <section class="setting"><h2 id="privacy-title">Screen sharing</h2><p id="privacy-info">Share the meeting’s specific window or tab. Keep the Cuepoint window on a display you are not sharing.</p>
+          <p id="desktop-shortcut" hidden>Desktop shortcut <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> shows or hides the Cuepoint window.</p>
+          <button class="button subtle" id="privacy-test" type="button" aria-pressed="false">Show test marker</button>
+          <div class="privacy-marker" id="privacy-marker" hidden>
+            <div class="marker-colors" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+            <strong>Capture test marker</strong><p>Check whether the receiving computer can see this marker.</p>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

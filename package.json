@@ -1,0 +1,22 @@
+{
+  "name": "cuepoint-interviews",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "description": "A personal, real-time interview assistant",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "desktop": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  },
+  "dependencies": {
+    "koffi": "3.4.0"
+  }
+}
