@@ -3,9 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { instructions } from './interview.mjs';
+import { automaticInstructions, instructions } from './interview.mjs';
 
 const stripSlash = url => url.replace(/\/+$/, '');
+const promptFor = interview => interview.automatic ? automaticInstructions : instructions;
 
 export function createProviders(env = process.env, fetcher = fetch) {
   const providers = {};
@@ -34,7 +35,7 @@ export function createProviders(env = process.env, fetcher = fetch) {
             prompt_cache_key: interview.cacheKey,
             store: false,
             stream: true,
-            instructions,
+            instructions: promptFor(interview),
             input: [{ role: 'user', content: interview.input }],
           }),
         });
@@ -60,7 +61,7 @@ export function createProviders(env = process.env, fetcher = fetch) {
   if (env.CUEPOINT_CODEX === '1') {
     providers.codex = {
       label: 'Codex',
-      model: env.CODEX_MODEL || 'gpt-6.2-astra',
+      model: env.CODEX_MODEL || 'Account default',
       answer: (interview, signal) => codexAnswer(env, interview, signal),
     };
   }
@@ -88,7 +89,7 @@ export function createProviders(env = process.env, fetcher = fetch) {
       },
       async *answer(interview, signal) {
         const response = await chat({
-          messages: [{ role: 'system', content: instructions }, { role: 'user', content: interview.input }],
+          messages: [{ role: 'system', content: promptFor(interview) }, { role: 'user', content: interview.input }],
           stream: true,
           think: false,
           options: { num_predict: 520 },
@@ -140,16 +141,32 @@ export async function* frames(body, separator) {
 }
 
 async function* codexAnswer(env, interview, signal) {
-  const directory = await mkdtemp(join(tmpdir(), 'cuepoint-codex-'));
   const quick = interview.profile === 'quick';
+  const model = quick ? env.CODEX_QUICK_MODEL : env.CODEX_MODEL;
+  const reasoning = quick ? env.CODEX_QUICK_REASONING || 'low' : env.CODEX_REASONING;
+  const tier = env.CODEX_SERVICE_TIER;
+  const options = [
+    ...(model ? ['--model', model] : []),
+    ...(reasoning ? ['-c', 'model_reasoning_effort=' + JSON.stringify(reasoning)] : []),
+    ...(tier ? ['-c', 'service_tier=' + JSON.stringify(tier)] : []),
+  ];
+  let answer;
+  try {
+    answer = await runCodex(env, interview, signal, options);
+  } catch (error) {
+    if (!options.length || error.code !== 'CODEX_OPTION_UNAVAILABLE' || signal.aborted) throw error;
+    answer = await runCodex(env, interview, signal, []);
+  }
+  yield answer;
+}
+
+async function runCodex(env, interview, signal, options) {
+  const directory = await mkdtemp(join(tmpdir(), 'cuepoint-codex-'));
   const args = [
     'exec', '--ephemeral', '--json', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
     '--sandbox', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'plugins',
     '-c', 'web_search="disabled"', '-c', 'approval_policy="never"',
-    '-c', 'service_tier=' + JSON.stringify(env.CODEX_SERVICE_TIER || 'fast'),
-    '-c', 'model_reasoning_effort=' + JSON.stringify(quick ? 'low' : env.CODEX_REASONING || 'high'),
-    '--model', quick ? env.CODEX_QUICK_MODEL || 'gpt-6.2-sol' : env.CODEX_MODEL || 'gpt-6.2-astra',
-    '-',
+    ...options, '-',
   ];
   const child = spawn(env.CODEX_BIN || 'codex', args, {
     cwd: directory,
@@ -169,7 +186,7 @@ async function* codexAnswer(env, interview, signal) {
   });
   child.stderr.on('data', chunk => { errorOutput = (errorOutput + chunk).slice(-1500); });
   child.stdin.on('error', () => {});
-  child.stdin.end(instructions + '\n\n' + interview.input);
+  child.stdin.end(promptFor(interview) + '\n\n' + interview.input);
   try {
     const messages = [];
     let eventError;
@@ -186,13 +203,25 @@ async function* codexAnswer(env, interview, signal) {
     const code = await completion;
     if (signal.aborted) throw signal.reason;
     if (startupError || code !== 0 || !messages.length) {
-      const requiresLogin = /unauthorized|sign in|login|authentication/i.test(eventError || errorOutput);
+      const raw = eventError || errorOutput;
+      let reason = raw;
+      try {
+        const packet = JSON.parse(raw);
+        if (typeof packet.error?.message === 'string') reason = packet.error.message;
+      } catch {
+        // Some Codex versions report errors as plain text.
+      }
+      const requiresLogin = /unauthorized|sign in|login|authentication/i.test(reason);
       const missing = startupError?.code === 'ENOENT';
+      const optionUnavailable = /model_not_found|model_not_in_accessible_catalog|model (?:is )?not supported|unsupported.{0,20}(?:model|reasoning|service tier)|(?:reasoning|service tier).{0,50}(?:not supported|is invalid)/i.test(raw);
+      if (optionUnavailable) {
+        throw Object.assign(new Error(reason.slice(0, 350)), { code: 'CODEX_OPTION_UNAVAILABLE' });
+      }
       throw new Error(missing ? 'The Codex CLI was not found.' : requiresLogin ?
         'Codex needs an active account. Run codex login on the Cuepoint host.' :
-        (eventError || 'Codex did not return an answer. Check codex login status and the configured model.').slice(0, 350));
+        (eventError ? reason : 'Codex did not return an answer. Check codex login status and the configured model.').slice(0, 350));
     }
-    yield messages.at(-1);
+    return messages.at(-1);
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await completion;

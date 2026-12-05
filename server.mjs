@@ -111,7 +111,7 @@ export function createServer({ env = process.env, providers = createProviders(en
             return;
           }
           const interview = prepareInterview({
-            ...request, history: [], question: 'How are you? Answer in one short sentence.',
+            ...request, automatic: false, history: [], question: 'How are you? Answer in one short sentence.',
           });
           if (used === 'openai') {
             for await (const _ of provider.answer({ ...interview, warming: true }, signal)) {
@@ -171,17 +171,28 @@ async function streamAnswer(res, providers, provider, interview, signal) {
   try {
     for (const selected of fallback) {
       let wrote = false;
+      let waiting = false;
       emit('source', { provider: selected, label: providers[selected].label });
       try {
         const primarySignal = selected !== 'ollama' && fallback.length > 1 ?
           AbortSignal.any([signal, AbortSignal.timeout(22000)]) : signal;
-        for await (const text of providers[selected].answer(interview, primarySignal)) {
-          if (signal.aborted) throw signal.reason;
+        const chunks = providers[selected].answer(interview, primarySignal);
+        for await (const part of answerParts(chunks, interview.automatic)) {
+          primarySignal.throwIfAborted();
+          if (part.waiting) {
+            waiting = true;
+            emit('waiting', {});
+            continue;
+          }
+          if (part.question) {
+            emit('question', { text: part.question });
+            continue;
+          }
           if (!wrote) emit('first-token', { ms: Math.round(performance.now() - started) });
           wrote = true;
-          emit('delta', { text });
+          emit('delta', { text: part.text });
         }
-        if (!wrote) throw new Error('The model returned an empty answer.');
+        if (!wrote && !waiting) throw new Error('The model returned an empty answer.');
         emit('done', { ms: Math.round(performance.now() - started) });
         break;
       } catch (error) {
@@ -196,6 +207,51 @@ async function streamAnswer(res, providers, provider, interview, signal) {
     clearInterval(heartbeat);
     if (!res.destroyed) res.end();
   }
+}
+
+async function* answerParts(chunks, automatic) {
+  if (!automatic) {
+    for await (const text of chunks) {
+      if (text) yield { text };
+    }
+    return;
+  }
+
+  let buffer = '';
+  let decision;
+  let question;
+  for await (const text of chunks) {
+    if (question) {
+      if (text) yield { text };
+      continue;
+    }
+    buffer += text;
+    if (!decision) {
+      const boundary = buffer.trimStart().indexOf('\n');
+      buffer = buffer.trimStart();
+      if (boundary === -1 && buffer.length <= 16) continue;
+      decision = buffer.slice(0, boundary === -1 ? undefined : boundary).trim().toUpperCase();
+      if (decision === 'WAIT') {
+        yield { waiting: true };
+        return;
+      }
+      if (decision !== 'ANSWER') throw new Error('The model did not return an automatic decision.');
+      buffer = buffer.slice(boundary + 1);
+    }
+    buffer = buffer.trimStart();
+    const boundary = buffer.indexOf('\n');
+    if (boundary === -1 && buffer.length <= 500) continue;
+    question = boundary === -1 ? '' : buffer.slice(0, boundary).trim();
+    if (!question || question.length > 500) throw new Error('The model did not return a complete question.');
+    yield { question };
+    buffer = buffer.slice(boundary + 1);
+    if (buffer.trim()) yield { text: buffer };
+  }
+  if (!decision && buffer.trim().toUpperCase() === 'WAIT') {
+    yield { waiting: true };
+    return;
+  }
+  if (!question) throw new Error('The model did not finish its automatic decision.');
 }
 
 function json(res, status, value) {

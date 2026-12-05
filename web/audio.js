@@ -1,9 +1,11 @@
 const frameMs = 40;
 
 export class TurnDetector {
-  constructor(onTurn, clock = () => performance.now()) {
+  constructor(onTurn, clock = () => performance.now(), onSpeech = () => {}) {
     this.onTurn = onTurn;
     this.clock = clock;
+    this.onSpeech = onSpeech;
+    this.speaking = false;
     this.noise = 0.003;
     this.prefix = [];
     this.frames = [];
@@ -31,6 +33,10 @@ export class TurnDetector {
       this.frames = this.prefix;
       this.prefix = [];
       this.voiced = this.pendingSpeech;
+      if (!this.speaking) {
+        this.speaking = true;
+        this.onSpeech(true);
+      }
       return;
     }
     this.frames.push(frame);
@@ -60,6 +66,10 @@ export class TurnDetector {
     this.silent = 0;
     this.pendingSpeech = 0;
     this.sinceSplit = 0;
+    if (!continuing && this.speaking) {
+      this.speaking = false;
+      this.onSpeech(false);
+    }
     return valid;
   }
 }
@@ -94,7 +104,7 @@ export function makeWav(frames) {
   return new Blob([wave.buffer], { type: 'audio/wav' });
 }
 
-export async function captureAudio(mode, onTurn, onEnd) {
+export async function captureAudio(mode, onTurn, onEnd, onSpeech = () => {}) {
   if (!navigator.mediaDevices || !window.AudioContext || !window.AudioWorkletNode) {
     throw new Error('Use a recent version of desktop Chrome or Edge, or the Cuepoint desktop app.');
   }
@@ -145,7 +155,8 @@ export async function captureAudio(mode, onTurn, onEnd) {
       const audio = new MediaStream(stream.getAudioTracks());
       const source = context.createMediaStreamSource(audio);
       const worklet = new AudioWorkletNode(context, 'interview-pcm');
-      const detector = new TurnDetector(turn => onTurn({ ...turn, speaker }));
+      const detector = new TurnDetector(turn => onTurn({ ...turn, speaker }), undefined,
+        active => onSpeech(speaker, active));
       worklet.port.onmessage = ({ data }) => { if (!stopped) detector.add(data); };
       source.connect(worklet);
       worklet.connect(context.destination);

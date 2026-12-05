@@ -9,7 +9,7 @@ const desktop = window.cuepointDesktop;
 let turns = [];
 let status = { audio: { ready: false }, providers: [] };
 let speechSession;
-let controller;
+let activeAnswer;
 let startedAt = performance.now();
 let selectedTurn;
 let serial = 0;
@@ -19,6 +19,12 @@ let pendingAudio = new Map();
 let pendingRequests = 0;
 let draft = '';
 let demoMode = false;
+let autoTimer;
+let quietUntil = 0;
+let lastReviewedTurn;
+let lastSuggestedQuestion = '';
+let waitingForQuestion = false;
+const speaking = new Set();
 
 const el = {
   capture: byId('capture'), source: byId('source'), profile: byId('profile'),
@@ -90,14 +96,17 @@ async function refreshStatus() {
     'Start the speech worker on this computer or a private GPU VM to capture live audio.';
   byId('connection-status').textContent = status.providers.length ?
     '' : 'No provider configured. Practice examples are available.';
+  scheduleAutoAnswer();
   return status;
 }
 
 function updateProfile() {
   const active = status.providers.find(provider => provider.id === el.provider.value) || status.providers[0];
   const local = active?.id === 'ollama';
+  const codex = active?.id === 'codex';
   el.profile.disabled = local;
-  el.profile.options[0].textContent = local ? active.model : 'Astra · High';
+  el.profile.options[0].textContent = local || codex ? active.model : 'Astra · High';
+  el.profile.options[1].textContent = codex ? 'Quick · Low reasoning' : 'Sol · Quick';
   if (local) el.profile.value = 'astra';
 }
 
@@ -161,6 +170,7 @@ function displayTime(time) {
 }
 
 function renderTurns(scroll = false) {
+  byId('answer-latest').disabled = !latestAnswerableTurn();
   if (!turns.length) {
     el.turns.replaceChildren(emptyTranscript());
     return;
@@ -224,7 +234,7 @@ function renderAnswer() {
 }
 
 function exampleAnswer(turn) {
-  controller?.abort();
+  activeAnswer?.controller.abort();
   presentAnswer(turn);
   draft = turn.answer + '\n\nCUES\n' + turn.cues.map(cue => '- ' + cue).join('\n');
   byId('answer-source').textContent = turn.pack || 'Practice example';
@@ -238,38 +248,60 @@ function failAnswer(text) {
   timing(draft ? 'Interrupted · partial answer' : 'Answer unavailable');
 }
 
-function questionLike(text) {
-  return /[?？]\s*["'”’)]?$/.test(text) ||
-    /^(?:tell me|walk me|describe|explain|compare|design|implement|write|give me|talk me|how|what|why|when|where|which|can you|could you|would you|do you|have you|did you)\b/i.test(text) ||
-    /(?:나요|까요|습니까|주세요)[.。]?\s*$/.test(text);
+function latestSpokenTurn() {
+  return turns.findLast(turn => !turn.example && ['interviewer', 'microphone'].includes(turn.speaker));
 }
 
-async function answer(turn) {
+function latestAnswerableTurn() {
+  return turns.findLast(turn => turn.speaker !== 'candidate');
+}
+
+function scheduleAutoAnswer() {
+  clearTimeout(autoTimer);
+  const latest = latestSpokenTurn();
+  if (!byId('auto-answer').checked || !status.providers.length || !latest ||
+      latest.id === lastReviewedTurn || pendingRequests || speaking.size || activeAnswer) return;
+  autoTimer = setTimeout(() => {
+    lastReviewedTurn = latest.id;
+    void answer(latest, true);
+  }, Math.max(0, quietUntil - performance.now()));
+}
+
+async function answer(turn, automatic = false) {
+  clearTimeout(autoTimer);
   if (turn.answer) {
     exampleAnswer(turn);
     return;
   }
-  controller?.abort();
-  const running = new AbortController();
-  controller = running;
-  presentAnswer(turn);
-  byId('answer-source').textContent = 'Preparing response';
-  timing('Thinking…', 'active');
-  const context = turns.filter(item => !item.example && item.id !== turn.id && item.started <= turn.started)
+  activeAnswer?.controller.abort();
+  if (!automatic) lastReviewedTurn = latestSpokenTurn()?.id;
+  const controller = new AbortController();
+  const running = { controller, automatic, shown: !automatic };
+  activeAnswer = running;
+  let question = turn.text;
+  let source = 'Preparing response';
+  if (!automatic) {
+    presentAnswer(turn);
+    byId('answer-source').textContent = source;
+    timing('Thinking…', 'active');
+  }
+  updateTranscriptStatus();
+  const context = turns.filter(item => !item.example && item.id !== turn.id && (automatic || item.started <= turn.started))
     .slice(-12).map(item => ({ speaker: item.speaker, text: item.text }));
   const payload = {
     question: turn.text, history: context, prep: prepValues(),
     profile: el.profile.value, provider: el.provider.value,
+    automatic, speaker: turn.speaker, previousQuestion: lastSuggestedQuestion,
   };
   let done = false;
   try {
-    const response = await fetch('/api/answer', request(payload, running.signal));
+    const response = await fetch('/api/answer', request(payload, controller.signal));
     if (!response.ok) throw new Error((await response.json()).error);
     const stream = response.body.pipeThrough(new TextDecoderStream());
     let buffer = '';
     let first = null;
     for await (const chunk of stream) {
-      if (running.signal.aborted) return;
+      if (controller.signal.aborted) return;
       buffer += chunk;
       let boundary;
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
@@ -278,8 +310,21 @@ async function answer(turn) {
         const type = event.match(/^event: (.+)/m)?.[1];
         if (!type) continue;
         const data = JSON.parse(event.match(/^data: (.+)/m)[1]);
-        if (type === 'source') byId('answer-source').textContent = data.label;
+        if (type === 'source') {
+          source = data.label;
+          if (running.shown) byId('answer-source').textContent = source;
+        }
+        if (type === 'question') question = data.text;
+        if (type === 'waiting') waitingForQuestion = true;
         if (type === 'first-token') {
+          if (['interviewer', 'microphone'].includes(turn.speaker)) lastSuggestedQuestion = question;
+          if (!running.shown) {
+            running.shown = true;
+            waitingForQuestion = false;
+            presentAnswer({ ...turn, text: question });
+            byId('answer-source').textContent = source;
+            updateTranscriptStatus();
+          }
           first = (data.ms / 1000).toFixed(1);
           timing('First text ' + first + ' s · writing…', 'active');
         }
@@ -287,29 +332,59 @@ async function answer(turn) {
           draft += data.text;
           renderAnswer();
         }
-        if (type === 'fallback') timing('Switching to ' + data.label + '…', 'active');
+        if (type === 'fallback' && running.shown) timing('Switching to ' + data.label + '…', 'active');
         if (type === 'failure') throw new Error(data.error);
         if (type === 'done') {
           done = true;
-          timing((first !== null ? 'First text ' + first + ' s · ' : '') + 'Complete ' + (data.ms / 1000).toFixed(1) + ' s', 'complete');
+          if (running.shown) {
+            timing((first !== null ? 'First text ' + first + ' s · ' : '') + 'Complete ' + (data.ms / 1000).toFixed(1) + ' s', 'complete');
+          }
         }
       }
     }
-    if (!done && !running.signal.aborted) throw new Error('The answer stream closed early. Select the question to retry.');
+    if (!done && !controller.signal.aborted) throw new Error('The answer stream closed early. Select the question to retry.');
   } catch (error) {
-    if (!running.signal.aborted) failAnswer(error.message);
+    if (!controller.signal.aborted) {
+      if (running.shown) failAnswer(error.message);
+      else showNotice('Automatic answer: ' + error.message);
+    }
+  } finally {
+    if (activeAnswer === running) {
+      activeAnswer = undefined;
+      updateTranscriptStatus();
+      scheduleAutoAnswer();
+    }
   }
 }
 
 function updateTranscriptStatus() {
   byId('transcript-status').textContent = pendingRequests ? 'Transcribing speech…' :
-    demoMode ? 'Practice conversation' : speechSession ? 'Listening' :
+    demoMode ? 'Practice conversation' :
+      activeAnswer?.automatic && !activeAnswer.shown ? 'Reading the latest turn…' :
+      speechSession && waitingForQuestion ? 'Waiting for a complete question' :
+      speechSession && byId('auto-answer').checked && !status.providers.length ? 'Listening · answer provider offline' :
+      speechSession ? 'Listening' :
       turns.length ? 'Session paused' : 'Waiting for audio';
+}
+
+function handleSpeech(speaker, active, captureEpoch) {
+  if (captureEpoch !== epoch || speaker === 'candidate') return;
+  if (active) {
+    speaking.add(speaker);
+    waitingForQuestion = false;
+    if (activeAnswer?.automatic && !activeAnswer.shown) activeAnswer.controller.abort();
+  } else {
+    speaking.delete(speaker);
+    quietUntil = performance.now() + 650;
+  }
+  updateTranscriptStatus();
+  scheduleAutoAnswer();
 }
 
 function handleAudio({ wav, started, continuing, speaker }, captureEpoch) {
   pendingRequests++;
   updateTranscriptStatus();
+  scheduleAutoAnswer();
   audioQueue[speaker] = (audioQueue[speaker] || Promise.resolve()).then(async () => {
     try {
       if (captureEpoch !== epoch) return;
@@ -324,16 +399,18 @@ function handleAudio({ wav, started, continuing, speaker }, captureEpoch) {
       }
       pendingAudio.delete(speaker);
       if (!gathered) return;
-      const turn = addTurn({ text: gathered, started, speaker });
-      if (speaker !== 'candidate' && byId('auto-answer').checked && questionLike(gathered)) void answer(turn);
+      addTurn({ text: gathered, started, speaker });
     } catch (error) {
       if (captureEpoch === epoch) {
         pendingAudio.delete(speaker);
         showNotice(error.message);
       }
     } finally {
-      pendingRequests--;
-      updateTranscriptStatus();
+      if (captureEpoch === epoch) {
+        pendingRequests--;
+        updateTranscriptStatus();
+        scheduleAutoAnswer();
+      }
     }
   });
 }
@@ -351,15 +428,24 @@ function stopListening(message) {
   speechSession?.stop();
   speechSession = undefined;
   setListening(false);
+  scheduleAutoAnswer();
   if (message) showNotice(message);
 }
 
 function resetSession() {
   epoch++;
-  controller?.abort();
+  clearTimeout(autoTimer);
+  activeAnswer?.controller.abort();
+  activeAnswer = undefined;
   speechSession?.stop({ flush: false });
   speechSession = undefined;
   pendingAudio.clear();
+  pendingRequests = 0;
+  speaking.clear();
+  quietUntil = 0;
+  lastReviewedTurn = undefined;
+  lastSuggestedQuestion = '';
+  waitingForQuestion = false;
   audioQueue = {};
   demoMode = false;
   draft = '';
@@ -394,7 +480,7 @@ el.capture.addEventListener('click', async () => {
   try {
     const ready = await captureAudio(el.source.value, turn => handleAudio(turn, run), () => {
       stopListening('The audio source stopped. Select it again to resume listening.');
-    });
+    }, (speaker, active) => handleSpeech(speaker, active, run));
     if (run !== epoch) ready.stop({ flush: false });
     else {
       speechSession = ready;
@@ -444,6 +530,10 @@ byId('practice').addEventListener('click', () => loadPractice(practice));
 byId('practice-chalo').addEventListener('click', () => loadPractice(chaloPractice, 'Chalo practice'));
 
 byId('clear').addEventListener('click', resetSession);
+byId('answer-latest').addEventListener('click', () => {
+  const turn = latestAnswerableTurn();
+  if (turn) void answer(turn);
+});
 byId('focus').addEventListener('click', () => setFocus(!document.body.classList.contains('focus')));
 byId('copy').addEventListener('click', async () => {
   try {
@@ -518,13 +608,20 @@ byId('privacy-test').addEventListener('click', () => {
 el.provider.addEventListener('change', () => { prefs.provider = el.provider.value; updateProfile(); saveOptions(); });
 el.source.addEventListener('change', saveOptions);
 el.profile.addEventListener('change', saveOptions);
-byId('auto-answer').addEventListener('change', saveOptions);
+byId('auto-answer').addEventListener('change', () => {
+  saveOptions();
+  if (!byId('auto-answer').checked && activeAnswer?.automatic && !activeAnswer.shown) {
+    activeAnswer.controller.abort();
+  }
+  scheduleAutoAnswer();
+  updateTranscriptStatus();
+});
 window.addEventListener('hashchange', changePage);
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && document.body.classList.contains('focus')) setFocus(false);
   if (event.altKey && event.shiftKey && event.code === 'KeyA' && !byId('live').hidden) {
     event.preventDefault();
-    const turn = [...turns].reverse().find(item => item.speaker !== 'candidate');
+    const turn = latestAnswerableTurn();
     if (turn) void answer(turn);
   }
 });

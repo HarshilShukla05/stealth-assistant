@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { prepareInterview } from '../interview.mjs';
 import { createProviders } from '../providers.mjs';
@@ -86,6 +89,64 @@ test('API reports mid-answer disconnects without appending an unrelated fallback
   assert.doesNotMatch(result, /Different answer|event: done/);
 });
 
+test('automatic listening waits on setup and answers a multi-part prompt without a question mark', async t => {
+  const transcript = [
+    { speaker: 'interviewer', text: 'You are given an array of tasks.' },
+    { speaker: 'interviewer', text: 'Each task takes one unit of time. Identical tasks have a cooldown.' },
+  ];
+  let calls = 0;
+  const base = await listen(t, {
+    codex: { label: 'Codex', async *answer(interview) {
+      assert.equal(interview.automatic, true);
+      calls++;
+      if (calls === 1) {
+        yield 'WA';
+        yield 'IT';
+        return;
+      }
+      assert.match(interview.input, /You are given an array of tasks/);
+      assert.match(interview.input, /Identical tasks have a cooldown/);
+      assert.match(interview.input, /The goal is to return the minimum total time/);
+      yield 'AN';
+      yield 'SWER\r\nHow do you schedule tasks with a cooldown?\r';
+      yield '\nCount how many times each task occurs.';
+    } },
+  });
+  const setup = await (await ask(base, { automatic: true, question: transcript[0].text })).text();
+  assert.match(setup, /event: waiting/);
+  assert.match(setup, /event: done/);
+  assert.doesNotMatch(setup, /event: delta|event: failure/);
+  const result = await (await ask(base, {
+    automatic: true, question: 'The goal is to return the minimum total time.', history: transcript,
+  })).text();
+  assert.match(result, /event: question\ndata: \{"text":"How do you schedule tasks with a cooldown\?"\}/);
+  assert.match(result, /event: delta\ndata: \{"text":"Count how many times each task occurs\."\}/);
+  assert.match(result, /event: done/);
+  assert.equal(calls, 2);
+});
+
+test('Codex uses the account default and retries an inaccessible configured model once', { skip: process.platform === 'win32' }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'cuepoint-provider-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const executable = join(directory, 'codex');
+  await writeFile(executable, [
+    '#!' + process.execPath,
+    "const rejected = process.argv.includes('--model');",
+    "const flags = process.argv.filter(value => value.startsWith('model_reasoning_effort=') || value.startsWith('service_tier='));",
+    "const error = { type: 'turn.failed', error: { message: JSON.stringify({ error: { code: 'model_not_in_accessible_catalog', message: 'This model is not supported.' } }) } };",
+    "const success = { type: 'item.completed', item: { type: 'agent_message', text: flags.length ? 'tuned' : 'account default' } };",
+    "process.stdin.on('data', () => {});",
+    "process.stdin.on('end', () => { console.log(JSON.stringify(rejected ? error : success)); process.exitCode = rejected ? 1 : 0; });",
+  ].join('\n'), { mode: 0o755 });
+  const interview = prepareInterview({ question: 'Explain threads.' });
+  for (const options of [{}, { CODEX_MODEL: 'unavailable', CODEX_SERVICE_TIER: 'fast' }]) {
+    const provider = createProviders({ CUEPOINT_CODEX: '1', CODEX_BIN: executable, ...options }).codex;
+    let result = '';
+    for await (const chunk of provider.answer(interview, new AbortController().signal)) result += chunk;
+    assert.equal(result, 'account default');
+  }
+});
+
 test('API rejects cross-origin posts and handles absent capabilities without fake answers', async t => {
   const base = await listen(t, {});
   assert.equal((await ask(base, { question: 'Anything' }, { Origin: 'https://elsewhere.example' })).status, 403);
@@ -97,7 +158,8 @@ test('API rejects cross-origin posts and handles absent capabilities without fak
 
 test('voice gate produces 16 kHz WAV and completes a long utterance after a break', async () => {
   const parts = [];
-  const detector = new TurnDetector(part => parts.push(part), () => 7000);
+  const speech = [];
+  const detector = new TurnDetector(part => parts.push(part), () => 7000, active => speech.push(active));
   const voiced = new Float32Array(640).fill(0.04);
   const silence = new Float32Array(640);
   for (let i = 0; i < 302; i++) detector.add(voiced);
@@ -105,6 +167,7 @@ test('voice gate produces 16 kHz WAV and completes a long utterance after a brea
   assert.equal(parts.length, 2);
   assert.equal(parts[0].continuing, true);
   assert.equal(parts[1].continuing, false);
+  assert.deepEqual(speech, [true, false]);
   assert.equal(parts[1].started, parts[0].started);
   const wav = new DataView(await parts[0].wav.arrayBuffer());
   assert.equal(wav.getUint32(24, true), 16000);

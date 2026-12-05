@@ -23,7 +23,7 @@ Copy `.env.example` to `.env` and enable one of the following. Restart Cuepoint 
 | Provider | Configuration |
 | --- | --- |
 | OpenAI | Set `OPENAI_API_KEY` in your private `.env` or host environment. The **Astra · High** profile requests `gpt-6.2-astra`, high reasoning, and Fast mode. **Sol · Quick** requests `gpt-6.2-sol` with low reasoning. If enabled for your project, set `OPENAI_SERVICE_TIER=ultrafast` for Ultrafast. OpenAI API usage is metered. |
-| Codex | Install the official Codex CLI on the Cuepoint host, run `codex login`, and set `CUEPOINT_CODEX=1`. Cuepoint creates a fresh, read-only CLI turn for each question. Text appears once Codex emits its final message. Model defaults match the OpenAI profiles. |
+| Codex | Install the official Codex CLI on the Cuepoint host, run `codex login`, and set `CUEPOINT_CODEX=1`. Codex chooses a model available to your account. **Quick · Low reasoning** requests lower reasoning effort. Cuepoint uses a fresh, read-only CLI turn and shows its final output when it arrives. |
 | Ollama | Start Ollama and run `ollama pull qwen3:8b`. Set `OLLAMA_URL=http://127.0.0.1:11434` and `OLLAMA_MODEL=qwen3:8b`. Select Ollama in Settings to keep answer generation on that host. If a primary provider fails before sending any text, Cuepoint can switch to the configured Ollama model. |
 
 **Settings → Check connection** checks the selected provider. **Interview prep → Warm context** explicitly runs a short request with your current preparation to warm the OpenAI prompt prefix or Ollama model. OpenAI cache hits depend on the model, eligible prefix length, and request routing. Warming does not guarantee a particular latency. Cuepoint shows the first-text time and completion time for each streamed answer.
@@ -52,7 +52,7 @@ For a lighter English CPU option, install `transcription/requirements-onnx.txt` 
 
 1. In **Interview prep**, paste your résumé, role, job description, and examples. **Import prep** accepts a Cuepoint JSON file or a plain-text résumé. **Keep prep on this device** stores it only in the browser profile. Your interview transcript is held in memory and **Clear** discards it.
 2. In **Live interview**, choose **Meeting audio** and pick the meeting tab with **Also share tab audio** enabled. You can select **Meeting audio + mic** to include your own answers in context. **Microphone** works for a single microphone input.
-3. Leave **Auto-answer questions** on, select any transcript entry to request an answer, or type a question. In the workspace, **Alt + Shift + A** answers the most recent question. **Focus view** shows just the answer panel.
+3. Leave **Auto-answer questions** on to let your selected model assess recent transcript entries after speech pauses. The model can wait for more context or answer in the same request. You can also select a transcript entry, type a question, or click **Answer latest**. In the workspace, **Alt + Shift + A** also answers the latest entry. **Focus view** shows just the answer panel.
 4. When presenting, share the specific meeting window or tab. For full-display shares, place the panel on a separate display. Only audio is sent from the browser to the speech worker. A cloud answer provider receives the question, recent transcript, and the prep you entered.
 
 Chrome shows a local **Sharing this tab to …** bar when Cuepoint captures the Meet tab. This is separate from presenting to the call. If you present your entire display, attendees may see browser controls. Use Meet’s tab-sharing option when you want to present only a page.

@@ -58,7 +58,10 @@
         <section class="panel transcript-panel" aria-labelledby="transcript-title">
           <header class="panel-head">
             <div class="panel-heading"><span class="panel-icon"><svg><use href="#live-icon"/></svg></span><div><h2 id="transcript-title">Transcript</h2><p id="transcript-status">Waiting for audio</p></div></div>
-            <button class="text-button" id="clear" type="button">Clear</button>
+            <div class="panel-actions">
+              <button class="text-button" id="answer-latest" type="button" disabled>Answer latest</button>
+              <button class="text-button" id="clear" type="button">Clear</button>
+            </div>
           </header>
           <div id="turns" class="turns" role="log" aria-label="Interview transcript"></div>
           <form id="manual" class="manual">

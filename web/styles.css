@@ -76,6 +76,7 @@ h1 { font-size: clamp(31px, 3.35vw, 48px); line-height: 1.06; letter-spacing: -.
 .text-button:not([disabled]):hover { color: #222a3d; background: #f0eee9; }
 .icon-text { display: inline-flex; align-items: center; gap: 6px; }
 .icon-text svg { width: 15px; height: 15px; }
+.panel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 9px; }
 .profile-select select { background: #f4f2f7; border-color: #e6e0ee; color: #4d4366; height: 31px; font-size: 11px; }
 .turns, .answer-content { flex: 1; overflow: auto; overscroll-behavior: contain; min-height: 0; }
 .turns { padding: 15px 15px 13px; }
